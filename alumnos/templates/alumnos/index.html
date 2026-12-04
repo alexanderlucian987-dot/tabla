@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="csrf-token" content="{{ csrf_token }}">
+<title>Registro Escolar</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    padding: 25px;
+    font-family: Arial, sans-serif;
+    background: #e8edf0;
+}
+
+h1 { text-align: center; color: #183c35; margin-bottom: 25px; }
+
+.contenedor {
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 3px 12px #0002;
+    overflow-x: auto;
+}
+
+table { width: 100%; min-width: 1200px; border-collapse: collapse; text-align: center; }
+thead { background: #24483e; color: white; }
+th, td { padding: 11px 9px; border: 1px solid #ccc; }
+th { font-size: 13px; }
+tbody tr:nth-child(even) { background: #f0f3f1; }
+tbody tr:hover { background: #dcece4; }
+td.nombre { text-align: left; min-width: 190px; }
+
+input, select {
+    width: 100%;
+    padding: 6px;
+    border: 1px solid #bbb;
+    border-radius: 4px;
+    text-align: center;
+}
+
+.promedio { font-weight: bold; }
+.aprobado { background: #8bc59a; color: #124d25; font-weight: bold; }
+.reprobado { background: #e66b65; color: white; font-weight: bold; }
+
+.botones { margin: 20px 0; display: flex; gap: 10px; flex-wrap: wrap; }
+
+button {
+    padding: 11px 18px;
+    border: none;
+    border-radius: 6px;
+    background: #24483e;
+    color: white;
+    cursor: pointer;
+    font-size: 14px;
+}
+button:hover { background: #39715e; }
+
+button.borrar { padding: 6px 10px; background: #b8433e; }
+button.borrar:hover { background: #d94c46; }
+
+.resumen { display: flex; gap: 15px; flex-wrap: wrap; margin-top: 20px; }
+
+.tarjeta {
+    flex: 1;
+    min-width: 150px;
+    padding: 15px;
+    border-radius: 8px;
+    background: #e3eee8;
+    text-align: center;
+}
+
+.tarjeta strong { display: block; font-size: 23px; color: #24483e; margin-top: 7px; }
+
+#estado { text-align: center; font-size: 13px; color: #55645f; margin-top: 10px; min-height: 18px; }
+
+@media print {
+    body { background: white; padding: 0; }
+    .botones, .acciones, #estado { display: none; }
+    .contenedor { box-shadow: none; }
+}
+</style>
+</head>
+
+<body>
+
+<h1>REGISTRO ESCOLAR</h1>
+
+<div class="contenedor">
+<table id="tabla">
+<thead>
+<tr>
+<th>No.</th>
+<th>Nombre</th>
+<th>Grado</th>
+<th>Clasificación</th>
+<th>Español</th>
+<th>Física</th>
+<th>Matemáticas</th>
+<th>Inglés</th>
+<th>Ciencias Naturales</th>
+<th>Filosofía</th>
+<th>Promedio</th>
+<th>Estatus</th>
+<th class="acciones"></th>
+</tr>
+</thead>
+
+<tbody id="datos">
+{% for a in alumnos %}
+<tr data-id="{{ a.pk }}">
+    <td class="num">{{ forloop.counter }}</td>
+    <td class="nombre">
+        <input type="text" data-campo="nombre" value="{{ a.nombre }}" aria-label="Nombre">
+    </td>
+    <td>
+        <select data-campo="grado" aria-label="Grado">
+            {% for valor, etiqueta in a.GRADOS %}
+            <option value="{{ valor }}" {% if a.grado == valor %}selected{% endif %}>{{ etiqueta }}</option>
+            {% endfor %}
+        </select>
+    </td>
+    <td>
+        <select data-campo="clasificacion" aria-label="Clasificación">
+            {% for valor, etiqueta in a.CLASIFICACIONES %}
+            <option value="{{ valor }}" {% if a.clasificacion == valor %}selected{% endif %}>{{ etiqueta }}</option>
+            {% endfor %}
+        </select>
+    </td>
+    <td><input type="number" min="1" max="10" data-campo="espanol" value="{{ a.espanol }}"></td>
+    <td><input type="number" min="1" max="10" data-campo="fisica" value="{{ a.fisica }}"></td>
+    <td><input type="number" min="1" max="10" data-campo="matematicas" value="{{ a.matematicas }}"></td>
+    <td><input type="number" min="1" max="10" data-campo="ingles" value="{{ a.ingles }}"></td>
+    <td><input type="number" min="1" max="10" data-campo="ciencias" value="{{ a.ciencias }}"></td>
+    <td><input type="number" min="1" max="10" data-campo="filosofia" value="{{ a.filosofia }}"></td>
+    <td class="promedio">0.00</td>
+    <td class="estatus"></td>
+    <td class="acciones"><button class="borrar" title="Eliminar alumno" aria-label="Eliminar alumno">✕</button></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+
+<div class="resumen">
+    <div class="tarjeta">Total de alumnos <strong id="total">0</strong></div>
+    <div class="tarjeta">Aprobados <strong id="aprobados">0</strong></div>
+    <div class="tarjeta">Reprobados <strong id="reprobados">0</strong></div>
+</div>
+
+<div class="botones">
+    <button id="btn-agregar">+ Agregar alumno</button>
+    <button id="btn-calcular">Calcular promedios</button>
+    <button id="btn-imprimir">Imprimir tabla</button>
+</div>
+
+<div id="estado"></div>
+
+<script>
+const cuerpo = document.getElementById("datos");
+const csrf = document.querySelector('meta[name="csrf-token"]').content;
+const estado = document.getElementById("estado");
+const temporizadores = {};
+
+async function api(url, metodo, datos) {
+    const resp = await fetch(url, {
+        method: metodo,
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+        body: datos ? JSON.stringify(datos) : null
+    });
+    if (!resp.ok) throw new Error("Error " + resp.status);
+    return resp.json();
+}
+
+function calcular() {
+    const filas = cuerpo.querySelectorAll("tr");
+    let aprobados = 0, reprobados = 0;
+
+    filas.forEach((fila, i) => {
+        fila.querySelector(".num").textContent = i + 1;
+
+        const notas = [...fila.querySelectorAll('input[type="number"]')].map(input => {
+            const n = Number(input.value);
+            return Math.max(1, Math.min(10, n || 1));
+        });
+
+        const promedio = notas.reduce((a, b) => a + b, 0) / 6;
+        const celdaPromedio = fila.querySelector(".promedio");
+        const celdaEstatus = fila.querySelector(".estatus");
+
+        celdaPromedio.textContent = promedio.toFixed(2);
+
+        if (promedio >= 6) {
+            celdaEstatus.textContent = "Aprobado";
+            celdaEstatus.className = "estatus aprobado";
+            aprobados++;
+        } else {
+            celdaEstatus.textContent = "Reprobado";
+            celdaEstatus.className = "estatus reprobado";
+            reprobados++;
+        }
+
+        celdaPromedio.style.background =
+            promedio >= 8 ? "#83b78c" : promedio >= 6 ? "#edb54d" : "#d94c46";
+        celdaPromedio.style.color = promedio < 6 ? "white" : "#172b20";
+    });
+
+    document.getElementById("total").textContent = filas.length;
+    document.getElementById("aprobados").textContent = aprobados;
+    document.getElementById("reprobados").textContent = reprobados;
+}
+
+function guardar(fila) {
+    const id = fila.dataset.id;
+    clearTimeout(temporizadores[id]);
+    estado.textContent = "Guardando…";
+
+    temporizadores[id] = setTimeout(async () => {
+        const datos = {};
+        fila.querySelectorAll("[data-campo]").forEach(el => {
+            datos[el.dataset.campo] = el.value;
+        });
+        try {
+            await api("/api/alumnos/" + id + "/", "POST", datos);
+            estado.textContent = "Cambios guardados";
+        } catch (e) {
+            estado.textContent = "No se pudo guardar. Revisa tu conexión.";
+        }
+    }, 500);
+}
+
+cuerpo.addEventListener("input", e => {
+    const fila = e.target.closest("tr");
+    if (!fila) return;
+    calcular();
+    guardar(fila);
+});
+
+cuerpo.addEventListener("change", e => {
+    const fila = e.target.closest("tr");
+    if (fila) guardar(fila);
+});
+
+cuerpo.addEventListener("click", async e => {
+    const boton = e.target.closest(".borrar");
+    if (!boton) return;
+    const fila = boton.closest("tr");
+    const nombre = fila.querySelector('[data-campo="nombre"]').value;
+    if (!confirm("¿Eliminar a " + nombre + "?")) return;
+    try {
+        await api("/api/alumnos/" + fila.dataset.id + "/", "DELETE");
+        fila.remove();
+        calcular();
+        estado.textContent = "Alumno eliminado";
+    } catch (err) {
+        estado.textContent = "No se pudo eliminar.";
+    }
+});
+
+document.getElementById("btn-agregar").addEventListener("click", async () => {
+    try {
+        await api("/api/alumnos/", "POST");
+        location.reload();
+    } catch (e) {
+        estado.textContent = "No se pudo agregar el alumno.";
+    }
+});
+
+document.getElementById("btn-calcular").addEventListener("click", calcular);
+document.getElementById("btn-imprimir").addEventListener("click", () => window.print());
+
+calcular();
+</script>
+
+</body>
+</html>
